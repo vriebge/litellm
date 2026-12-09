@@ -2311,6 +2311,37 @@ class DatabaseEndpoint:
     ) -> Future[DatabaseEndpoint]: ...
 
 def libpq_url(url: str) -> str: ...
+
+@disjoint_base
+class PgBouncerServerTls:
+    @final
+    class Settings(PgBouncerServerTls):
+        __match_args__: tuple[Literal["sslmode"], Literal["ca_file"]] = ("sslmode", "ca_file")
+        def __new__(
+            cls,
+            sslmode: Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"],
+            ca_file: str | None,
+        ) -> PgBouncerServerTls.Settings: ...
+        @property
+        def sslmode(self) -> Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]: ...
+        @property
+        def ca_file(self) -> str | None: ...
+
+    @final
+    class UnsupportedSslmode(PgBouncerServerTls):
+        __match_args__: tuple[Literal["sslmode"]] = ("sslmode",)
+        def __new__(cls, sslmode: str) -> PgBouncerServerTls.UnsupportedSslmode: ...
+        @property
+        def sslmode(self) -> str: ...
+
+    @final
+    class NoCaFile(PgBouncerServerTls):
+        __match_args__: tuple[()] = ()
+        def __new__(cls) -> PgBouncerServerTls.NoCaFile: ...
+
+def pgbouncer_server_tls(
+    url: str,
+) -> PgBouncerServerTls.Settings | PgBouncerServerTls.UnsupportedSslmode | PgBouncerServerTls.NoCaFile: ...
 def quaint_url(url: str, resolve_root_cert: Callable[[str, str, int], str]) -> str: ...
 
 @final
@@ -2883,6 +2914,7 @@ __all__ = [
     "NameServing",
     "ParallelRequestLimiter",
     "ParallelRequestLimiterState",
+    "PgBouncerServerTls",
     "ProcessReservedForForking",
     "RateCard",
     "RateLimits",
@@ -3007,6 +3039,7 @@ __all__ = [
     "ocr",
     "ocr_health_check_document",
     "ocr_passthrough_response",
+    "pgbouncer_server_tls",
     "process_state_started",
     "quaint_url",
     "redis_breaker_states",
