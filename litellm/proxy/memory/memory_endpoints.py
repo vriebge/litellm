@@ -313,7 +313,7 @@ async def create_memory(
     try:
         row: Final = await _memory_table(prisma_client).create(data=create_data)
     except Exception as e:
-        # Key is globally unique. Any duplicate → 409.
+        # A key already exists in one of the caller-visible scopes.
         if _is_unique_violation(e):
             raise HTTPException(
                 status_code=409,
@@ -515,8 +515,8 @@ async def upsert_memory(
                     raise
                 existing_after_race: Final = await _find_visible_memory_or_none(prisma_client, key, user_api_key_dict)
                 if existing_after_race is None:
-                    # Row exists globally but isn't visible to this caller
-                    # (owned by someone else). Treat as conflict.
+                    # A conflicting scoped row disappeared or is no longer visible
+                    # before the re-read completed. Preserve conflict semantics.
                     raise HTTPException(
                         status_code=409,
                         detail=f"Memory with key '{key}' already exists.",
