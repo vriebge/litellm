@@ -11243,6 +11243,36 @@ async def _agent_access_group_visible_models(
     )
 
 
+async def _personal_key_owner_models(
+    *,
+    user_api_key_dict: "UserAPIKeyAuth",
+    prisma_client: Optional["PrismaClient"],
+    user_api_key_cache: Optional["UserApiKeyCache"],
+    proxy_logging_obj: Optional["ProxyLogging"],
+) -> Sequence[str]:
+    from litellm.proxy.auth.auth_checks import get_user_object
+    from litellm.proxy.auth.resolvers.grants import user_models
+
+    if user_api_key_cache is None or user_api_key_dict.user_id is None:
+        return (SpecialModelNames.no_default_models.value,)
+    try:
+        owner: Final = await get_user_object(
+            user_id=user_api_key_dict.user_id,
+            prisma_client=prisma_client,
+            user_api_key_cache=user_api_key_cache,
+            user_id_upsert=False,
+            parent_otel_span=user_api_key_dict.parent_otel_span,
+            proxy_logging_obj=proxy_logging_obj,
+        )
+    except Exception:  # noqa: BLE001  # fail closed if user lookup raises any cache/DB error
+        verbose_proxy_logger.debug(
+            "Failed to load owner models while listing models for a personal virtual key",
+            exc_info=True,
+        )
+        return (SpecialModelNames.no_default_models.value,)
+    return user_models(owner) if owner is not None else (SpecialModelNames.no_default_models.value,)
+
+
 async def get_available_models_for_user(
     user_api_key_dict: "UserAPIKeyAuth",
     llm_router: Optional["Router"],
@@ -11275,6 +11305,8 @@ async def get_available_models_for_user(
     Returns:
         List of model names available to the user
     """
+    from litellm.constants import LITELLM_PROXY_MASTER_KEY_ALIAS
+    from litellm.proxy._types import LitellmUserRoles
     from litellm.proxy.auth.auth_checks import (
         personal_key_team_model_access_applies,
         personal_key_team_visible_models,
@@ -11326,6 +11358,33 @@ async def get_available_models_for_user(
         include_model_access_groups=include_model_access_groups,
     )
 
+    owner_models: Final = (
+        await _personal_key_owner_models(
+            user_api_key_dict=user_api_key_dict,
+            prisma_client=prisma_client,
+            user_api_key_cache=user_api_key_cache,
+            proxy_logging_obj=proxy_logging_obj,
+        )
+        if (
+            user_api_key_dict.via_virtual_key
+            and user_api_key_dict.team_id is None
+            and user_api_key_dict.user_id is not None
+            and user_api_key_dict.api_key != LITELLM_PROXY_MASTER_KEY_ALIAS
+            and user_api_key_dict.user_role
+            not in (LitellmUserRoles.PROXY_ADMIN, LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY)
+            and not key_models
+            and not team_models
+        )
+        else ()
+    )
+
+    owner_granted_models: Final = get_team_models(
+        team_models=list(owner_models),
+        proxy_model_list=proxy_model_list,
+        model_access_groups=model_access_groups,
+        include_model_access_groups=include_model_access_groups,
+    )
+
     effective_team_id: Final = team_id or user_api_key_dict.team_id
 
     access_group_models: Final = (
@@ -11367,7 +11426,7 @@ async def get_available_models_for_user(
     complete_models: Final = await run_model_listing(
         partial(
             get_complete_model_list,
-            key_models=granted_key_models,
+            key_models=granted_key_models or owner_granted_models,
             team_models=granted_team_models,
             proxy_model_list=proxy_model_list,
             user_model=user_model,
